@@ -1,0 +1,175 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: Lalezar; src: url("__FONT__"); }
+  html, body { margin: 0; background: #7CCBF2; overflow: hidden; }
+  svg { display: block; }
+</style>
+<svg id="s" xmlns="http://www.w3.org/2000/svg" width="540" height="960" viewBox="0 0 540 960"></svg>
+<script>
+/*
+ * A seamless 12 s loop: a slow aerial drift over the game's own world map while lands change hands,
+ * clouds pass and ships patrol. Every motion is periodic in T, so the last frame leads into the first.
+ */
+const SHAPES = __SHAPES__;
+const W = 540, H = 960, T = 12, TAU = Math.PI * 2;
+const NAVY = '#101B4F', SEA = '#7CCBF2', SEA2 = '#5FB8EC', YEL = '#FFC72C', WHITE = '#FFFFFF';
+const FACTIONS = [['#F2475A', '#B51E32'], ['#18B368', '#0C7A45'], ['#3D6BFF', '#1B3FC0'], ['#FFC72C', '#B58A00']];
+const OWNER = [0, 1, 2, 3, 1, 0, 2, 2, 1, 3, 0, 0, 3, 3, 1, 0, 1, 2, 2, 1, 3, 0]; // same split as the home-screen hero
+const NS = 'http://www.w3.org/2000/svg';
+const el = (tag, attrs = {}, parent) => {
+  const n = document.createElementNS(NS, tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(n);
+  return n;
+};
+const mix = (a, b, w) => {
+  const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16)), pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
+  return '#' + pa.map((v, i) => Math.round(v + (pb[i] - v) * w).toString(16).padStart(2, '0')).join('');
+};
+const smooth = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+/** Position inside the loop of an event that starts at `start` seconds, wrapped to [0, T). */
+const into = (t, start) => ((t - start) % T + T) % T;
+
+const svg = document.getElementById('s');
+const defs = el('defs', {}, svg);
+const grad = el('linearGradient', { id: 'sea', x1: 0, y1: 0, x2: 0, y2: 1 }, defs);
+el('stop', { offset: '0', 'stop-color': SEA }, grad);
+el('stop', { offset: '1', 'stop-color': SEA2 }, grad);
+el('rect', { width: W, height: H, fill: 'url(#sea)' }, svg);
+
+const world = el('g', {}, svg);                 // moves with the camera
+el('rect', { x: -3000, y: -3000, width: 7000, height: 7000, fill: 'url(#sea)' }, world);
+
+// Wave marks on the sea, each twinkling on its own beat.
+const waves = [];
+for (let gy = -2; gy < 11; gy++) for (let gx = -3; gx < 16; gx++) {
+  const x = gx * 84 + (gy % 2 ? 42 : 0), y = gy * 84;
+  const p = el('path', { d: 'M0 0 q9 -7 18 0 t18 0', fill: 'none', stroke: WHITE, 'stroke-width': 3, 'stroke-linecap': 'round' }, world);
+  waves.push({ p, x, y, ph: ((gx * 7 + gy * 13) % 17) / 17 });
+}
+
+const land = el('g', { transform: `translate(${SHAPES.pad} ${SHAPES.pad})` }, world);
+const lands = SHAPES.paths.map((d, i) => {
+  const shadow = el('path', { d, fill: NAVY, opacity: 0.28, transform: 'translate(0 9)' }, land);
+  const body = el('path', { d, 'stroke-width': 3.2, 'stroke-linejoin': 'round' }, land);
+  const flash = el('path', { d, fill: WHITE, 'stroke-width': 0, opacity: 0 }, land);
+  return { shadow, body, flash, i };
+});
+const L = SHAPES.labels.map(([x, y]) => [x - SHAPES.pad, y - SHAPES.pad]);
+const FLIP = {};  // territory -> [start, length, conquering faction]
+lands.forEach(({ i }) => { if (i % 2 === 0) FLIP[i] = [(i / 22) * T, 4.2, (OWNER[i] + 1 + (i % 3)) % 4]; });
+
+// Marching dots along the borders of the lands that are changing hands.
+const routes = SHAPES.edges.filter(([a, b]) => FLIP[a] || FLIP[b]).slice(0, 16).map(([a, b]) => {
+  const [x1, y1] = L[a], [x2, y2] = L[b];
+  return el('line', { x1, y1, x2, y2, stroke: WHITE, 'stroke-width': 5, 'stroke-linecap': 'round', 'stroke-dasharray': '1 15', opacity: 0.9 }, land);
+});
+
+const fx = el('g', { transform: `translate(${SHAPES.pad} ${SHAPES.pad})` }, world);
+const rings = lands.map(() => el('circle', { fill: 'none', stroke: YEL, 'stroke-width': 5, opacity: 0 }, fx));
+const scores = lands.map(() => {
+  const t = el('text', { 'text-anchor': 'middle', 'font-family': 'Lalezar', 'font-size': 34, fill: WHITE, stroke: NAVY, 'stroke-width': 7, 'paint-order': 'stroke', opacity: 0 }, fx);
+  t.textContent = '+200';
+  return t;
+});
+
+// Four castles, one per colour, bobbing gently with a waving flag.
+const castleAt = [];
+for (let f = 0; f < 4; f++) {
+  const i = OWNER.findIndex((o, k) => o === f && k % 2 === 1);
+  const [x, y] = L[i];
+  const g = el('g', {}, fx);
+  const dark = FACTIONS[f][1];
+  el('ellipse', { cx: x, cy: y + 24, rx: 30, ry: 8, fill: NAVY, opacity: 0.25 }, g);
+  const body = el('g', {}, g);
+  el('path', { d: `M${x - 22},${y + 22} V${y - 10} H${x - 22} V${y - 22} H${x - 11} V${y - 13} H${x - 5} V${y - 22} H${x + 5} V${y - 13} H${x + 11} V${y - 22} H${x + 22} V${y - 10} V${y + 22} Z`, fill: dark, stroke: NAVY, 'stroke-width': 5, 'stroke-linejoin': 'round' }, body);
+  el('path', { d: `M${x - 7},${y + 22} v-14 a7,7 0 0 1 14,0 v14 Z`, fill: NAVY }, body);
+  el('rect', { x: x - 3.5, y: y - 6, width: 7, height: 10, rx: 3.5, fill: '#FFF4D6', stroke: NAVY, 'stroke-width': 2 }, body);
+  el('path', { d: `M${x},${y - 22} V${y - 52}`, stroke: NAVY, 'stroke-width': 4, 'stroke-linecap': 'round' }, body);
+  const flag = el('path', { fill: YEL, stroke: NAVY, 'stroke-width': 3, 'stroke-linejoin': 'round' }, body);
+  castleAt.push({ g: body, flag, x, y, ph: f / 4 });
+}
+
+// Ships sail slow circles, so they never need to turn around.
+const ships = [[300, 360, 60], [150, 600, 50], [840, 440, 70], [640, 650, 55]].map(([cx, cy, r], k) => {
+  const g = el('g', {}, world);
+  el('path', { d: 'M-16,0 H16 L11,10 H-11 Z', fill: WHITE, stroke: NAVY, 'stroke-width': 3.5, 'stroke-linejoin': 'round' }, g);
+  el('path', { d: 'M0,-2 V-26 L13,-4 Z', fill: FACTIONS[k][0], stroke: NAVY, 'stroke-width': 3.5, 'stroke-linejoin': 'round' }, g);
+  el('path', { d: 'M-22,14 q6,-5 11,0 t11,0 t11,0 t11,0', fill: 'none', stroke: WHITE, 'stroke-width': 3, 'stroke-linecap': 'round' }, g);
+  return { g, cx, cy, r, ph: k / 4, dir: k % 2 ? -1 : 1 };
+});
+
+// Clouds drift across the screen once per loop (parallax: they ignore the camera).
+const sky = el('g', {}, svg);
+const clouds = [[70, 0.0, 0.7], [230, 0.35, 1.0], [400, 0.7, 0.6], [540, 0.15, 0.9], [710, 0.55, 0.75], [860, 0.9, 1.0]].map(([y, ph, sc]) => {
+  const g = el('g', {}, sky);
+  const part = (dy, o, fill) => {
+    const q = el('g', { transform: `translate(0 ${dy})`, opacity: o }, g);
+    [[-34, 6, 26], [-8, -8, 34], [24, 0, 30], [48, 10, 20]].forEach(([cx, cy, r]) => el('circle', { cx, cy, r, fill }, q));
+    el('rect', { x: -60, y: 6, width: 128, height: 26, rx: 13, fill }, q);
+  };
+  part(52, 0.09, NAVY);   // its shadow on the water
+  part(0, 0.9, WHITE);
+  return { g, y, ph, sc };
+});
+
+function render(t) {
+  const a = TAU * t / T;
+  // Camera: drifts sideways and breathes, returning exactly to where it started.
+  const k = 1.25 * (1 + 0.025 * Math.sin(a + 1));
+  const cx = SHAPES.boxW / 2 + 120 * Math.sin(a), cy = SHAPES.boxH / 2 + 30 * Math.sin(2 * a + 0.6);
+  world.setAttribute('transform', `translate(${W / 2 - cx * k} ${H / 2 - cy * k}) scale(${k})`);
+
+  for (const w of waves) {
+    const b = Math.sin(TAU * (2 * t / T + w.ph));
+    w.p.setAttribute('transform', `translate(${w.x + 5 * b} ${w.y})`);
+    w.p.setAttribute('opacity', (0.32 + 0.3 * b).toFixed(3));
+  }
+
+  for (const { body, flash, i, shadow } of lands) {
+    const owner = OWNER[i], f = FLIP[i];
+    let w = 0, pulse = 0;
+    if (f) {
+      const u = into(t, f[0]);
+      w = smooth(u / 0.5) * (1 - smooth((u - f[1] + 0.5) / 0.5));   // fade in, hold, fade back
+      pulse = u < 0.6 ? Math.sin(Math.PI * u / 0.6) : 0;
+      const ring = rings[i], score = scores[i], [x, y] = L[i];
+      const rr = u < 1.4 ? u / 1.4 : 1;
+      ring.setAttribute('cx', x); ring.setAttribute('cy', y);
+      ring.setAttribute('r', (8 + 62 * rr).toFixed(1));
+      ring.setAttribute('opacity', u < 1.4 ? (0.95 * (1 - rr)).toFixed(3) : 0);
+      const su = u / 1.8;
+      score.setAttribute('x', x); score.setAttribute('y', (y - 18 - 46 * Math.min(1, su)).toFixed(1));
+      score.setAttribute('opacity', su < 1 ? (su < 0.15 ? su / 0.15 : 1 - smooth((su - 0.55) / 0.45)).toFixed(3) : 0);
+    }
+    const A = FACTIONS[owner], B = FACTIONS[f ? f[2] : owner];
+    body.setAttribute('fill', mix(A[0], B[0], w));
+    body.setAttribute('stroke', mix(A[1], B[1], w));
+    flash.setAttribute('opacity', (0.7 * pulse).toFixed(3));
+    shadow.setAttribute('transform', `translate(0 ${9 + 3 * pulse})`);
+  }
+
+  routes.forEach((r) => r.setAttribute('stroke-dashoffset', (-(t / T) * 16 * 4).toFixed(2)));   // 4 dash periods per loop
+
+  for (const c of castleAt) {
+    c.g.setAttribute('transform', `translate(0 ${(-3.5 * Math.sin(TAU * (2 * t / T + c.ph))).toFixed(2)})`);
+    const w = 5 * Math.sin(TAU * (4 * t / T + c.ph)), x = c.x, y = c.y - 52;
+    c.flag.setAttribute('d', `M${x},${y} q${12},${-6 + w} 26,${w * 0.4} q${-10},${10 + w * 0.6} -26,${14} Z`);
+  }
+
+  for (const s of ships) {
+    const b = TAU * (t / T * s.dir + s.ph);
+    const x = s.cx + s.r * Math.cos(b), y = s.cy + s.r * Math.sin(b) * 0.55;
+    const heading = Math.atan2(Math.cos(b) * 0.55 * s.dir, -Math.sin(b) * s.dir) * 180 / Math.PI;
+    s.g.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${(Math.cos(heading * Math.PI / 180) < 0 ? heading + 180 : heading) * 0.25 + 2 * Math.sin(a * 3 + s.ph * 6)})`);
+  }
+
+  for (const c of clouds) {
+    const span = W + 260, x = ((c.ph + t / T) % 1) * span - 130;
+    c.g.setAttribute('transform', `translate(${x.toFixed(1)} ${c.y}) scale(${c.sc})`);
+  }
+}
+window.render = render;
+render(0);
+</script>

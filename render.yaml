@@ -1,0 +1,8 @@
+# Render "Blueprint": New + → Blueprint → pick this repository. One free web service runs the game and the server.
+services:
+  - type: web
+    name: saraa-almarifa
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
